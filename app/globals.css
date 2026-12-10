@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, Cambria, "Times New Roman", serif;
+}
+html, body { background: #fbfaf7; color: #14161a; }
+body { -webkit-font-smoothing: antialiased; }
+
+.mark-confirmed { background: #d1fadf; border-bottom: 2px solid #12b76a; border-radius: 2px; }
+.mark-unclear { background: #fef0c7; border-bottom: 2px solid #f79009; border-radius: 2px; }
+.mark-vague { background: #fef0c7; border-bottom: 2px dashed #b54708; border-radius: 2px; }
+.flash { animation: flash 1.4s ease-out 1; }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 4px rgba(20,22,26,.35); } 100% { box-shadow: 0 0 0 0 rgba(20,22,26,0); } }
+
+.btn { @apply inline-flex whitespace-nowrap items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed; }
+.btn-primary { @apply bg-ink text-white hover:bg-black; }
+.btn-ghost { @apply border border-black/10 bg-white text-ink hover:bg-black/[.04]; }
+.chip { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium; }
+.field-quiet { @apply w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[15px] font-medium outline-none hover:border-black/10 focus:border-black/30 focus:bg-white; }
+.field { @apply w-full rounded-md border border-black/10 bg-white px-2 py-1 text-sm outline-none focus:border-black/40 focus:ring-2 focus:ring-black/5; }
+
+@media print {
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  body { background: white; }
+}
+.print-only { display: none; }
