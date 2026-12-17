@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis, Category, ClientQuestion, Deliverable, Label, Priority, ReviewItem } from "@/lib/types";
 import { CATEGORY_LABEL } from "@/lib/lexicon";
-import { analyzeLocal, applyReply, briefMarkdown, finalize, questionsText } from "@/lib/engine";
+import { analyzeLocal, applyReply, briefMarkdown, diffVersions, finalize, pushVersion, questionsText } from "@/lib/engine";
 import { SAMPLES } from "@/lib/samples";
 import { uid } from "@/lib/text";
 
-type Tab = "review" | "brief" | "deliverables" | "questions";
+type Tab = "review" | "brief" | "deliverables" | "questions" | "versions";
 const HISTORY_KEY = "briefready.history.v1";
 const CURRENT_KEY = "briefready:current";
 
@@ -218,6 +218,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
   const [editingRequest, setEditingRequest] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [replyText, setReplyText] = useState("");
+  const [vPick, setVPick] = useState<{ a: number; b: number } | null>(null);
 
   const say = useCallback((m: string) => {
     setToast(m);
@@ -284,7 +285,10 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     const t = setTimeout(() => {
       setHistory((h) => {
         const rk = requestKey(a.request || "");
-        const next = [{ key, title: a.title, savedAt: new Date().toISOString(), data: a }, ...h.filter((x) => x.key !== key && requestKey(x.data?.request || "") !== rk)].slice(0, 15);
+        // keep History light: the first version and the last four per brief
+        const vs = a.versions ?? [];
+        const data = vs.length > 5 ? { ...a, versions: [vs[0], ...vs.slice(-4)] } : a;
+        const next = [{ key, title: a.title, savedAt: new Date().toISOString(), data }, ...h.filter((x) => x.key !== key && requestKey(x.data?.request || "") !== rk)].slice(0, 15);
         try {
           localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
         } catch {}
@@ -324,7 +328,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
       }
     }
     if (run !== runRef.current) return; // stale response
-    setA(result);
+    setA(result ? pushVersion(result, "analyse") : result);
     setRequest(req);
     setKey(requestKey(req));
     setTab("review");
@@ -363,8 +367,9 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
       ],
       brief: f.brief.map((b) => x.brief.find((o) => o.key === b.key && o.edited) ?? b),
     }));
+    patch((x) => pushVersion(x, "edit"));
     setDirty(false);
-    say("Brief, checklist and questions updated");
+    say("Brief, checklist and questions updated · new version saved");
   };
 
   const showSource = (start: number) => {
@@ -598,7 +603,20 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     { id: "brief", name: "Draft brief" },
     { id: "deliverables", name: "Deliverables", n: a.deliverables.length },
     { id: "questions", name: "Client questions", n: a.questions.length },
+    { id: "versions", name: "Versions", n: a.versions?.length ?? 0 },
   ];
+  const versions = a.versions ?? [];
+  const vB = versions.find((v) => v.n === vPick?.b) ?? versions[versions.length - 1];
+  const vA = versions.find((v) => v.n === vPick?.a) ?? versions[Math.max(0, versions.length - 2)];
+  const vDiff = vA && vB && vA.n !== vB.n ? diffVersions(vA, vB) : null;
+  const restoreVersion = (n: number) => {
+    const v = versions.find((x) => x.n === n);
+    if (!v) return;
+    const f = finalize(a.request, v.items.map((i) => ({ ...i })), a.flags, a.engine);
+    patch((x) => pushVersion({ ...x, items: f.items, questions: f.questions, deliverables: f.deliverables, brief: v.brief.map((b) => ({ ...b })) }, "edit", `Restored v${n}`));
+    setVPick(null);
+    say(`Restored version ${n} as a new version`);
+  };
 
   const setQ = (id: string, p: Partial<ClientQuestion>) => patch((x) => ({ ...x, questions: x.questions.map((q) => (q.id === id ? { ...q, ...p } : q)) }));
   const setD = (id: string, p: Partial<Deliverable>) => patch((x) => ({ ...x, deliverables: x.deliverables.map((d) => (d.id === id ? { ...d, ...p } : d)) }));
@@ -766,6 +784,74 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
                     Download .md
                   </button>
                 </div>
+              </div>
+            )}
+
+            {tab === "versions" && (
+              <div className="mt-4 grid gap-4 rounded-2xl border border-black/10 bg-white p-4 sm:p-5">
+                {versions.length === 0 ? (
+                  <p className="text-sm text-black/55">No versions yet. A version is saved when you analyse, click Update brief, or apply a client reply.</p>
+                ) : (
+                  <>
+                    <ol className="grid gap-1.5">
+                      {[...versions].reverse().map((v) => (
+                        <li key={v.n} className="flex flex-wrap items-center gap-2 rounded-lg border border-black/5 px-2.5 py-1.5 text-sm">
+                          <b className="w-8">v{v.n}</b>
+                          <span className="chip bg-black/5 text-black/60">{v.reason === "analyse" ? "Analysed" : v.reason === "reply" ? "Client reply" : "Edited"}</span>
+                          <span className="min-w-0 flex-1 truncate text-black/55">{v.note ? `“${v.note}${v.note.length >= 60 ? "…" : ""}”` : ""}</span>
+                          <span className="text-xs text-black/45">{new Date(v.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                          <span className="chip bg-ok-100 text-ok-700">{v.score}% clear</span>
+                          {v.n !== versions[versions.length - 1].n && (
+                            <button type="button" className="text-xs text-black/50 underline-offset-2 hover:underline" onClick={() => restoreVersion(v.n)}>
+                              Restore
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                    {versions.length > 1 && vA && vB && (
+                      <div className="rounded-xl border border-black/10 p-3">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="font-semibold">Compare</span>
+                          <select className="field w-auto" value={vA.n} onChange={(e) => setVPick({ a: Number(e.target.value), b: vB.n })} aria-label="From version">
+                            {versions.map((v) => <option key={v.n} value={v.n}>v{v.n}</option>)}
+                          </select>
+                          <span>→</span>
+                          <select className="field w-auto" value={vB.n} onChange={(e) => setVPick({ a: vA.n, b: Number(e.target.value) })} aria-label="To version">
+                            {versions.map((v) => <option key={v.n} value={v.n}>v{v.n}</option>)}
+                          </select>
+                        </div>
+                        {!vDiff ? (
+                          <p className="mt-2 text-xs text-black/55">Pick two different versions.</p>
+                        ) : (
+                          <>
+                            <p className={`mt-2 rounded-lg px-2.5 py-1.5 text-sm font-medium ${vDiff.scopeChanged ? "bg-warn-100 text-warn-700" : "bg-black/5 text-black/60"}`}>
+                              {vDiff.summary} · clarity {vDiff.scoreDelta >= 0 ? "+" : ""}{vDiff.scoreDelta} pts
+                            </p>
+                            {vDiff.changes.length === 0 ? (
+                              <p className="mt-2 text-xs text-black/55">No differences.</p>
+                            ) : (
+                              <ul className="mt-2 grid gap-1.5 text-[13px]">
+                                {vDiff.changes.map((d) => (
+                                  <li key={d.category} className={`rounded-lg border px-2.5 py-1.5 ${["type", "scope", "features", "platforms", "deadline", "budget"].includes(d.category) && (d.added.length || d.removed.length) ? "border-warn-500/40" : "border-black/5"}`}>
+                                    <b>{CATEGORY_LABEL[d.category]}</b>
+                                    {d.status && (
+                                      <span className="ml-2">
+                                        <span className={`chip ${LABEL_STYLE[d.status.from].pill}`}>{LABEL_STYLE[d.status.from].name}</span> → <span className={`chip ${LABEL_STYLE[d.status.to].pill}`}>{LABEL_STYLE[d.status.to].name}</span>
+                                      </span>
+                                    )}
+                                    {d.added.map((t) => <div key={"+" + t} className="text-ok-700">+ {t}</div>)}
+                                    {d.removed.map((t) => <div key={"-" + t} className="text-miss-700 line-through">− {t}</div>)}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 

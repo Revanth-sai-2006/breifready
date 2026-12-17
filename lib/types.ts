@@ -46,6 +46,35 @@ export interface ReviewItem {
   prevLabel?: Label;
 }
 
+export interface BriefVersion {
+  n: number;
+  at: string;
+  reason: "analyse" | "edit" | "reply";
+  /** First words of the reply, for reply versions. */
+  note?: string;
+  items: ReviewItem[];
+  brief: BriefField[];
+  /** Clarity score 0-100 at this version. */
+  score: number;
+}
+
+export interface CategoryDiff {
+  category: Category;
+  added: string[];
+  removed: string[];
+  status: { from: Label; to: Label } | null;
+}
+
+export interface VersionDiff {
+  from: number;
+  to: number;
+  changes: CategoryDiff[];
+  scopeChanged: boolean;
+  /** e.g. "Scope grew: +2 pages, +1 feature; budget changed" */
+  summary: string;
+  scoreDelta: number;
+}
+
 export interface ClientReply {
   id: string;
   text: string;
@@ -123,6 +152,8 @@ export interface Analysis {
   createdAt: string;
   /** Client replies applied to this brief, oldest first. */
   replies?: ClientReply[];
+  /** Snapshots: on analyse, on "Update brief", and on each applied reply. Capped at 20. */
+  versions?: BriefVersion[];
   /** What the most recent reply changed. */
   lastChange?: ReplyChange;
 }

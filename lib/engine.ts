@@ -3,6 +3,8 @@ import type {
   BriefField,
   Category,
   ClientQuestion,
+  BriefVersion,
+  CategoryDiff,
   ClientReply,
   Deliverable,
   Label,
@@ -10,6 +12,7 @@ import type {
   ReviewItem,
   Span,
   VagueFlag,
+  VersionDiff,
 } from "./types";
 import { CATEGORY_LABEL, MISSING_QUESTION, PRIORITY_BY_CATEGORY, VAGUE_TERMS } from "./lexicon";
 import { cap, clauses, quoteFor, uid, type Clause } from "./text";
@@ -751,6 +754,68 @@ export function applyReply(a: Analysis, replyText: string): { analysis: Analysis
     title: a.title === "Project brief" ? f.title : a.title,
     replies: [...(a.replies ?? []), reply],
     lastChange: change,
+    versions: (a.versions?.length ? a.versions : pushVersion(a, "analyse").versions) ?? [],
   };
-  return { analysis, change };
+  return { analysis: pushVersion(analysis, "reply", text.slice(0, 60)), change };
+}
+
+
+// ------------------------------------------------------------------ clarity score
+
+/** Share of the 13 checklist fields that are Confirmed (any confirmed item in the category), 0-100. */
+export function clarityScore(items: ReviewItem[]): number {
+  const n = CHECKLIST.filter((c) => items.some((i) => i.category === c && i.label === "confirmed")).length;
+  return Math.round((n / CHECKLIST.length) * 100);
+}
+
+// ------------------------------------------------------------------ Upgrade 2: versions and scope diff
+
+const MAX_VERSIONS = 20;
+
+export function pushVersion(a: Analysis, reason: BriefVersion["reason"], note?: string): Analysis {
+  const prev = a.versions ?? [];
+  const n = (prev[prev.length - 1]?.n ?? 0) + 1;
+  const v: BriefVersion = { n, at: new Date().toISOString(), reason, note, items: a.items.map((i) => ({ ...i })), brief: a.brief.map((b) => ({ ...b })), score: clarityScore(a.items) };
+  let versions = [...prev, v];
+  // keep the first version (the original request) and the newest ones
+  if (versions.length > MAX_VERSIONS) versions = [versions[0], ...versions.slice(versions.length - MAX_VERSIONS + 1)];
+  return { ...a, versions };
+}
+
+const catStatus = (items: ReviewItem[], c: Category): Label =>
+  items.some((i) => i.category === c && i.label === "confirmed") ? "confirmed" : items.some((i) => i.category === c && i.label === "unclear") ? "unclear" : "missing";
+
+const SCOPE_CATS: Category[] = ["type", "scope", "features", "platforms", "deadline", "budget"];
+
+export function diffVersions(a: BriefVersion, b: BriefVersion): VersionDiff {
+  const changes: CategoryDiff[] = [];
+  const confirmedTexts = (items: ReviewItem[], c: Category) => new Map(items.filter((i) => i.category === c && i.label === "confirmed").map((i) => [i.text.trim().toLowerCase(), i.text.trim()]));
+  for (const c of [...CHECKLIST, "general" as Category]) {
+    const A = confirmedTexts(a.items, c);
+    const B = confirmedTexts(b.items, c);
+    const added = Array.from(B.keys()).filter((k) => !A.has(k)).map((k) => B.get(k)!);
+    const removed = Array.from(A.keys()).filter((k) => !B.has(k)).map((k) => A.get(k)!);
+    const sa = catStatus(a.items, c);
+    const sb = catStatus(b.items, c);
+    const status = c !== "general" && sa !== sb ? { from: sa, to: sb } : null;
+    if (added.length || removed.length || status) changes.push({ category: c, added, removed, status });
+  }
+  const get = (c: Category) => changes.find((x) => x.category === c);
+  const isPage = (t: string) => /\b(page|screen|section)s?\b/i.test(t);
+  const parts: string[] = [];
+  const sc = get("scope");
+  const pagesDelta = sc ? sc.added.filter(isPage).length - sc.removed.filter(isPage).length : 0;
+  const ft = get("features");
+  const featDelta = ft ? ft.added.length - ft.removed.length : 0;
+  const fmt = (n: number, w: string) => `${n > 0 ? "+" : ""}${n} ${w}${Math.abs(n) === 1 ? "" : "s"}`;
+  if (pagesDelta) parts.push(fmt(pagesDelta, "page"));
+  if (featDelta) parts.push(fmt(featDelta, "feature"));
+  for (const c of ["budget", "deadline", "platforms", "type"] as Category[]) {
+    const d = get(c);
+    if (d && (d.added.length || d.removed.length)) parts.push(`${CATEGORY_LABEL[c].toLowerCase()} ${d.removed.length ? "changed" : "set"}`);
+  }
+  const scopeChanged = changes.some((d) => SCOPE_CATS.includes(d.category) && (d.added.length || d.removed.length));
+  const grew = pagesDelta + featDelta;
+  const head = !scopeChanged ? "No scope change" : grew > 0 ? "Scope grew" : grew < 0 ? "Scope shrank" : "Scope changed";
+  return { from: a.n, to: b.n, changes, scopeChanged, summary: parts.length ? `${head}: ${parts.join(", ")}` : head, scoreDelta: b.score - a.score };
 }

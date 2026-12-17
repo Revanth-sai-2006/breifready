@@ -5,7 +5,7 @@
  * 3. Known vague words are flagged.
  * 4. The quote verifier rejects invented quotes.
  */
-import { analyzeLocal, applyReply, CHECKLIST } from "../lib/engine";
+import { analyzeLocal, applyReply, CHECKLIST, clarityScore, diffVersions, pushVersion } from "../lib/engine";
 import { locateQuote } from "../lib/text";
 import { SAMPLES } from "../lib/samples";
 
@@ -67,6 +67,29 @@ check(locateQuote("Need a  site\nfor my Bakery", "site for my bakery") !== null,
   }
   console.log(`ok  Clarification loop  ${change.moved.length} moved · ${change.answered} questions answered`);
 }
+// ---- Upgrade 2: versions and scope diff
+{
+  let v = pushVersion(analyzeLocal("Website for my gym with home, about and contact pages, budget 20k, by March 5"), "analyse");
+  check(v.versions?.length === 1 && v.versions[0].n === 1, "first version not saved");
+  v = applyReply(v, "Budget is 35k now. Also add a blog page and online booking please. Hosting on Hostinger.").analysis;
+  const vs = v.versions!;
+  check(vs.length === 2 && vs[1].reason === "reply", "reply did not add a version");
+  const d = diffVersions(vs[0], vs[1]);
+  check(d.changes.some((c) => c.category === "scope" && c.added.some((t) => /blog/i.test(t))), "diff missed the added page");
+  check(d.changes.some((c) => c.category === "budget" && c.removed.length && c.added.length), "diff missed the budget change");
+  check(d.scopeChanged && /Scope grew/.test(d.summary) && /\+1 page/.test(d.summary), `bad scope summary: ${d.summary}`);
+  check(d.scoreDelta === vs[1].score - vs[0].score && d.scoreDelta > 0, "score delta wrong");
+  check(diffVersions(vs[0], vs[0]).changes.length === 0, "self-diff not empty");
+  let many = v;
+  for (let i = 0; i < 30; i++) many = pushVersion(many, "edit");
+  check(many.versions!.length === 20 && many.versions![0].n === 1, "versions not capped at 20 keeping v1");
+  console.log(`ok  Versions + diff     ${d.summary} · clarity +${d.scoreDelta}`);
+}
+// ---- clarity score maths
+check(clarityScore([]) === 0, "empty score not 0");
+check(clarityScore(CHECKLIST.map((c) => ({ id: c, category: c, label: "confirmed" as const, text: c, source: "rules" as const }))) === 100, "full score not 100");
+check(clarityScore([{ id: "x", category: "budget", label: "confirmed", text: "b", source: "rules" }, { id: "y", category: "budget", label: "confirmed", text: "c", source: "rules" }]) === 8, "score counts items, not fields");
+
 check(analyzeLocal("Need a site, about 40k INR budget").items.some((i) => i.category === "budget" && i.label === "unclear"), "hedged budget not Unclear");
 
 if (fail) {
