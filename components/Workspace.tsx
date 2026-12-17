@@ -467,16 +467,16 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
         <button onClick={reset} className="flex items-center gap-2" aria-label="BriefReady home">
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-sm font-bold text-white">B✓</span>
-          <span className="text-lg font-semibold tracking-tight">BriefReady</span>
+          <span className="hidden text-lg font-semibold tracking-tight min-[380px]:inline">BriefReady</span>
         </button>
         <span className="hidden text-sm text-black/45 sm:inline">No quote, no confirmation.</span>
-        <div className="ml-auto flex items-center gap-2">
-          <button className="btn btn-ghost" onClick={() => setShowHistory((s) => !s)}>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button className="btn btn-ghost whitespace-nowrap" onClick={() => setShowHistory((s) => !s)}>
             History{history.length ? ` (${history.length})` : ""}
           </button>
           {a && (
-            <button className="btn btn-primary" onClick={reset}>
-              + New brief
+            <button className="btn btn-primary whitespace-nowrap" onClick={reset}>
+              + New<span className="hidden sm:inline">&nbsp;brief</span>
             </button>
           )}
         </div>
@@ -810,17 +810,17 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             )}
 
             {tab === "versions" && (
-              <div className="mt-4 grid gap-4 rounded-2xl border border-black/10 bg-white p-4 sm:p-5">
+              <div className="mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-2xl border border-black/10 bg-white p-3 sm:p-5">
                 {versions.length === 0 ? (
                   <p className="text-sm text-black/55">No versions yet. A version is saved when you analyse, click Update brief, or apply a client reply.</p>
                 ) : (
                   <>
-                    <ol className="grid gap-1.5">
+                    <ol className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
                       {[...versions].reverse().map((v) => (
-                        <li key={v.n} className="flex flex-wrap items-center gap-2 rounded-lg border border-black/5 px-2.5 py-1.5 text-sm">
+                        <li key={v.n} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-black/5 px-2.5 py-1.5 text-sm">
                           <b className="w-8">v{v.n}</b>
                           <span className="chip bg-black/5 text-black/60">{v.reason === "analyse" ? "Analysed" : v.reason === "reply" ? "Client reply" : "Edited"}</span>
-                          <span className="min-w-0 flex-1 truncate text-black/55">{v.note ? `“${v.note}${v.note.length >= 60 ? "…" : ""}”` : ""}</span>
+                          <span className="min-w-0 basis-full truncate text-black/55 sm:basis-0 sm:flex-1 order-last sm:order-none">{v.note ? `“${v.note}${v.note.length >= 60 ? "…" : ""}”` : ""}</span>
                           <span className="text-xs text-black/45">{new Date(v.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
                           <span className="chip bg-ok-100 text-ok-700">{v.score}% clear</span>
                           {v.n !== versions[versions.length - 1].n && (
@@ -832,14 +832,14 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
                       ))}
                     </ol>
                     {versions.length > 1 && vA && vB && (
-                      <div className="rounded-xl border border-black/10 p-3">
+                      <div className="min-w-0 rounded-xl border border-black/10 p-3">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
                           <span className="font-semibold">Compare</span>
-                          <select className="field w-auto" value={vA.n} onChange={(e) => setVPick({ a: Number(e.target.value), b: vB.n })} aria-label="From version">
+                          <select className="field !w-20" value={vA.n} onChange={(e) => setVPick({ a: Number(e.target.value), b: vB.n })} aria-label="From version">
                             {versions.map((v) => <option key={v.n} value={v.n}>v{v.n}</option>)}
                           </select>
                           <span>→</span>
-                          <select className="field w-auto" value={vB.n} onChange={(e) => setVPick({ a: vA.n, b: Number(e.target.value) })} aria-label="To version">
+                          <select className="field !w-20" value={vB.n} onChange={(e) => setVPick({ a: vA.n, b: Number(e.target.value) })} aria-label="To version">
                             {versions.map((v) => <option key={v.n} value={v.n}>v{v.n}</option>)}
                           </select>
                         </div>
@@ -858,12 +858,12 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
                                   <li key={d.category} className={`rounded-lg border px-2.5 py-1.5 ${["type", "scope", "features", "platforms", "deadline", "budget"].includes(d.category) && (d.added.length || d.removed.length) ? "border-warn-500/40" : "border-black/5"}`}>
                                     <b>{CATEGORY_LABEL[d.category]}</b>
                                     {d.status && (
-                                      <span className="ml-2">
+                                      <span className="ml-2 inline-flex flex-wrap items-center gap-1">
                                         <span className={`chip ${LABEL_STYLE[d.status.from].pill}`}>{LABEL_STYLE[d.status.from].name}</span> → <span className={`chip ${LABEL_STYLE[d.status.to].pill}`}>{LABEL_STYLE[d.status.to].name}</span>
                                       </span>
                                     )}
-                                    {d.added.map((t) => <div key={"+" + t} className="text-ok-700">+ {t}</div>)}
-                                    {d.removed.map((t) => <div key={"-" + t} className="text-miss-700 line-through">− {t}</div>)}
+                                    {d.added.map((t) => <div key={"+" + t} className="break-words text-ok-700">+ {itemText(d.category, t)}</div>)}
+                                    {d.removed.map((t) => <div key={"-" + t} className="break-words text-miss-700 line-through">− {itemText(d.category, t)}</div>)}
                                   </li>
                                 ))}
                               </ul>

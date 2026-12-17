@@ -41,4 +41,4 @@
 
 ## Manual QA on the live site (17 Dec 2026)
 
-Done with a browser on https://breifready-virid.vercel.app/: reload restore, reply box (bakery sample: 4 items moved, questions 9 → 7, Missing 3 → 1), review items, print, history (one row). Browsers: Chrome desktop. Mobile layout check at 390px: _to do before submission_.
+Done with a browser on https://breifready-virid.vercel.app/: reload restore, reply box (bakery sample: 4 items moved, questions 9 → 7, Missing 3 → 1), review items, print, history (one row). Browsers: Chrome desktop (1366px) and headless Chromium at 390px mobile width: no sideways scrolling on the Review, Client questions or Versions tabs (Versions was fixed for this in Round 3).
