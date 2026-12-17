@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { dbConfigured, getDb } from "@/lib/db";
+import { dbConfigured, dbErrorKind, getDb } from "@/lib/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,13 @@ export async function POST(req: Request) {
   if (!doc || typeof doc.request !== "string" || !Array.isArray(doc.items)) return NextResponse.json({ error: "Invalid brief" }, { status: 400 });
   if (JSON.stringify(doc).length > 400_000) return NextResponse.json({ error: "Brief too large" }, { status: 413 });
   const id = ID();
-  const db = await getDb();
-  await db.collection("briefs").insertOne({ _id: id as never, ...doc, savedAt: new Date() });
-  return NextResponse.json({ id });
+  try {
+    const db = await getDb();
+    await db.collection("briefs").insertOne({ _id: id as never, ...doc, savedAt: new Date() });
+    return NextResponse.json({ id });
+  } catch (e) {
+    const kind = dbErrorKind(e);
+    console.error("save brief failed:", kind);
+    return NextResponse.json({ error: "Could not save right now. Your brief is still in this browser.", kind }, { status: 503 });
+  }
 }
