@@ -9,6 +9,15 @@ import { uid } from "@/lib/text";
 
 type Tab = "review" | "brief" | "deliverables" | "questions";
 const HISTORY_KEY = "briefready.history.v1";
+const CURRENT_KEY = "briefready:current";
+
+// Stable key for a request, so re-analysing the same text updates one History row instead of adding another.
+function requestKey(text: string): string {
+  const norm = text.toLowerCase().replace(/\s+/g, " ").trim();
+  let h = 5381;
+  for (let i = 0; i < norm.length; i++) h = ((h << 5) + h + norm.charCodeAt(i)) | 0;
+  return "r" + (h >>> 0).toString(36);
+}
 interface HistoryEntry {
   key: string;
   title: string;
@@ -213,9 +222,38 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
   useEffect(() => {
     fetch("/api/health").then((r) => r.json()).then((h) => setHealth({ ai: !!h.ai, db: !!h.db })).catch(() => {});
     try {
-      setHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"));
+      const raw: HistoryEntry[] = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      // collapse duplicates left by older versions (same request text)
+      const seen = new Set<string>();
+      const clean = raw.filter((h) => {
+        const k = h.data?.request ? requestKey(h.data.request) : h.key;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      setHistory(clean);
+      if (clean.length !== raw.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(clean));
     } catch {}
+    // restore the brief that was open before a reload (not on shared links)
+    if (!sharedId) {
+      try {
+        const cur = JSON.parse(localStorage.getItem(CURRENT_KEY) || "null");
+        if (cur?.a?.items) {
+          setA(cur.a);
+          setRequest(cur.request || cur.a.request || "");
+          setKey(cur.key || requestKey(cur.a.request || ""));
+        }
+      } catch {}
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // keep the open brief across reloads (reset() clears it)
+  useEffect(() => {
+    try {
+      if (a && !sharedId) localStorage.setItem(CURRENT_KEY, JSON.stringify({ a, request, key }));
+    } catch {}
+  }, [a, request, key, sharedId]);
 
   useEffect(() => {
     if (!sharedId) return;
@@ -239,7 +277,8 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     if (!a || !key) return;
     const t = setTimeout(() => {
       setHistory((h) => {
-        const next = [{ key, title: a.title, savedAt: new Date().toISOString(), data: a }, ...h.filter((x) => x.key !== key)].slice(0, 15);
+        const rk = requestKey(a.request || "");
+        const next = [{ key, title: a.title, savedAt: new Date().toISOString(), data: a }, ...h.filter((x) => x.key !== key && requestKey(x.data?.request || "") !== rk)].slice(0, 15);
         try {
           localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
         } catch {}
@@ -249,7 +288,9 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     return () => clearTimeout(t);
   }, [a, key]);
 
+  const runRef = useRef(0);
   const analyze = async (text?: string) => {
+    if (loading) return; // ignore double-clicks while a run is in flight
     const req = (text ?? request).trim();
     if (req.length < 8) {
       setError("Paste a project request first (at least a sentence).");
@@ -257,15 +298,18 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     }
     setError("");
     setLoading(true);
+    const run = ++runRef.current;
+    let result: Analysis | null = null;
     try {
       const r = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request: req, useAi }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Analysis failed");
-      setA(d);
+      result = d;
     } catch (e) {
+      if (run !== runRef.current) return; // a newer run superseded this one
       if (e instanceof TypeError) {
         // network failure: run the rules engine in the browser
-        setA(analyzeLocal(req));
+        result = analyzeLocal(req);
         say("Offline: analysed in your browser");
       } else {
         setError((e as Error).message);
@@ -273,8 +317,10 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
         return;
       }
     }
+    if (run !== runRef.current) return; // stale response
+    setA(result);
     setRequest(req);
-    setKey(uid("b"));
+    setKey(requestKey(req));
     setTab("review");
     setDirty(false);
     setEditingRequest(false);
@@ -358,7 +404,19 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     }
   };
 
+  // Print only swaps what's visible via @media print; snapshot first so nothing is lost even if the dialog misbehaves.
+  const printBrief = () => {
+    if (!a) return;
+    try {
+      localStorage.setItem(CURRENT_KEY, JSON.stringify({ a, request, key }));
+    } catch {}
+    window.print();
+  };
+
   const reset = () => {
+    try {
+      localStorage.removeItem(CURRENT_KEY);
+    } catch {}
     setA(null);
     setRequest("");
     setKey("");
@@ -551,7 +609,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             <button className="btn btn-ghost" onClick={() => download(`${slug(a.title)}.md`, md)}>
               Download .md
             </button>
-            <button className="btn btn-ghost" onClick={() => window.print()}>
+            <button className="btn btn-ghost" type="button" onClick={printBrief}>
               Print / PDF
             </button>
             {health.db && (
