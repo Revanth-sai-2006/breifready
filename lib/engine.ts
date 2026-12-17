@@ -3,7 +3,10 @@ import type {
   BriefField,
   Category,
   ClientQuestion,
+  ClientReply,
   Deliverable,
+  Label,
+  ReplyChange,
   ReviewItem,
   Span,
   VagueFlag,
@@ -344,6 +347,13 @@ function detectBudget(t: string, cls: Clause[], hits: Hit[]) {
     byClause.set(key, prev ? { start: prev.start, end: s.end } : s);
   }
   for (const [, span] of byClause) {
+    const before = t.slice(Math.max(0, span.start - 14), span.start);
+    const hedge = before.match(/\b(around|about|approx(?:imately|\.)?|roughly|maybe|like|max(?:imum)?|upto|up to)\s*$|~\s*$/i);
+    if (hedge && !/max|up\s?to/i.test(hedge[0])) {
+      const amt = t.slice(span.start, span.end).replace(/\s+/g, " ");
+      hits.push({ category: "budget", label: "unclear", value: `Budget is approximate ("${hedge[0].trim()} ${amt}")`, span: { start: span.start - hedge[0].length, end: span.end }, note: "An approximate figure is not a cap you can quote against.", question: `You said ${hedge[0].trim()} ${amt}. What is the exact maximum, and does it include hosting and domain?`, key: "budget-" + span.start });
+      continue;
+    }
     hits.push({ category: "budget", label: "confirmed", value: `Budget: ${t.slice(span.start, span.end).replace(/\s+/g, " ")}`, span, key: "budget-" + span.start });
   }
   if (byClause.size === 0) {
@@ -371,7 +381,7 @@ function detectAcceptance(t: string, cls: Clause[], hits: Hit[]) {
 }
 
 function detectMaintenance(t: string, hits: Hit[]) {
-  each(/\b(maintenance|maintain(?:ing)? (?:it|the (?:site|website|app))|support after|after[- ]launch|post[- ]launch|ongoing support|monthly updates?|amc|annual maintenance|training|teach (?:me|us)|handover|hand over|source code|future updates|update it (?:myself|ourselves)|update (?:the )?\w+ (?:myself|ourselves))\b/gi, t, (m) => {
+  each(/\b((?:\d+|one|two|three|six|twelve)\s*(?:months?|years?|yrs?)(?: of)? (?:free )?(?:support|maintenance)|(?:support|maintenance) for (?:\d+|one|two|three|six|twelve)\s*(?:months?|years?)|maintenance|maintain(?:ing)? (?:it|the (?:site|website|app))|support after|after[- ]launch|post[- ]launch|ongoing support|monthly updates?|amc|annual maintenance|training|teach (?:me|us)|handover|hand over|source code|future updates|update it (?:myself|ourselves)|update (?:the )?\w+ (?:myself|ourselves))\b/gi, t, (m) => {
     const v = m[1].toLowerCase();
     hits.push({ category: "maintenance", label: "confirmed", value: cap(v), span: { start: m.index, end: m.index + m[0].length }, key: "maint-" + v });
   });
@@ -658,4 +668,89 @@ export function briefMarkdown(a: Pick<Analysis, "title" | "request" | "brief" | 
   }
   L.push("---", "_Generated with BriefReady. Confirmed items are backed by a quote from the original request; everything else is To be confirmed._");
   return L.join("\n");
+}
+
+
+// ------------------------------------------------------------------ Upgrade 1: clarification loop
+
+/**
+ * Apply a client's reply to an existing analysis.
+ * The reply runs through the same rules engine. Every quote is verified against the REPLY text
+ * (not the original request), so nothing is ever Confirmed without the client's own words.
+ * Missing / Unclear items in a category the reply answers move to Confirmed; their questions drop away.
+ */
+const SINGLE_VALUE = new Set<Category>(["budget", "deadline", "type"]);
+
+export function applyReply(a: Analysis, replyText: string): { analysis: Analysis; change: ReplyChange } {
+  const text = (replyText ?? "").trim();
+  const reply: ClientReply = { id: uid("r"), text, at: new Date().toISOString() };
+  const change: ReplyChange = { replyId: reply.id, at: reply.at, moved: [], added: [], replaced: [], stillUnclear: [], answered: 0 };
+  if (text.length < 2) return { analysis: a, change };
+
+  const found = analyzeRules(text).items.filter((i) => i.label !== "missing" && i.quote && text.includes(i.quote));
+  const confirmedCats = new Set(found.filter((i) => i.label === "confirmed").map((i) => i.category));
+
+  let items = [...a.items];
+  const fromReply = (i: ReviewItem, label: Label, prev?: Label): ReviewItem => ({
+    ...i,
+    id: uid("r"),
+    label,
+    span: undefined, // the span points into the reply, not the request
+    reply: { id: reply.id, quote: i.quote! },
+    prevLabel: prev,
+    note: label === "confirmed" ? "Confirmed by the client's reply (quote verified)." : i.note,
+  });
+
+  for (const cat of Array.from(confirmedCats)) {
+    const open = items.filter((i) => i.category === cat && i.label !== "confirmed");
+    const prev: Label | undefined = open.some((i) => i.label === "missing") ? "missing" : open.length ? "unclear" : undefined;
+    const answers = found.filter((i) => i.category === cat && i.label === "confirmed");
+    if (SINGLE_VALUE.has(cat)) {
+      // a new budget / deadline / type replaces the old one instead of sitting beside it
+      const old = items.filter((i) => i.category === cat && i.label === "confirmed" && i.source !== "user");
+      const ans = answers[0];
+      if (old.length && ans && !old.some((o) => o.text.toLowerCase() === ans.text.toLowerCase())) {
+        items = items.filter((i) => !old.includes(i));
+        change.replaced.push({ category: cat, before: old.map((o) => o.text).join("; "), after: ans.text, quote: ans.quote! });
+        items.push(fromReply(ans, "confirmed", "confirmed"));
+        answers.splice(0, answers.length);
+      }
+    }
+    // only drop rules-made open items; anything the user typed in stays for them to judge
+    items = items.filter((i) => !(i.category === cat && i.label !== "confirmed" && i.source !== "user"));
+    for (const ans of answers) {
+      const dup = items.some((i) => i.category === cat && i.label === "confirmed" && i.text.toLowerCase() === ans.text.toLowerCase());
+      if (dup) continue;
+      items.push(fromReply(ans, "confirmed", prev));
+      if (prev) change.moved.push({ category: cat, from: prev, to: "confirmed", text: ans.text, quote: ans.quote! });
+      else change.added.push({ category: cat, text: ans.text, quote: ans.quote! });
+    }
+  }
+  // hedged or vague answers stay Unclear, now quoting the reply
+  for (const u of found.filter((i) => i.label === "unclear")) {
+    if (confirmedCats.has(u.category)) continue;
+    const prev = items.find((i) => i.category === u.category && i.label === "missing" && i.source !== "user");
+    // the newer hedge replaces older open rules items in that category
+    items = items.filter((i) => !(i.category === u.category && i.label !== "confirmed" && i.source !== "user"));
+    items.push(fromReply(u, "unclear", prev ? "missing" : "unclear"));
+    change.stillUnclear.push({ category: u.category, text: u.text, quote: u.quote! });
+    if (prev) change.moved.push({ category: u.category, from: "missing", to: "unclear", text: u.text, quote: u.quote! });
+  }
+
+  const f = finalize(a.request, items, a.flags, a.engine);
+  change.answered = Math.max(0, a.questions.filter((q) => !q.id.startsWith("u")).length - f.questions.length);
+  const analysis: Analysis = {
+    ...a,
+    items: f.items,
+    questions: [...f.questions, ...a.questions.filter((q) => q.id.startsWith("u"))],
+    deliverables: [
+      ...f.deliverables.map((d) => ({ ...d, done: a.deliverables.find((o) => o.text === d.text)?.done })),
+      ...a.deliverables.filter((d) => d.id.startsWith("u")),
+    ],
+    brief: f.brief.map((b) => a.brief.find((o) => o.key === b.key && o.edited) ?? b),
+    title: a.title === "Project brief" ? f.title : a.title,
+    replies: [...(a.replies ?? []), reply],
+    lastChange: change,
+  };
+  return { analysis, change };
 }

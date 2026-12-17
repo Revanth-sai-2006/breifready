@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis, Category, ClientQuestion, Deliverable, Label, Priority, ReviewItem } from "@/lib/types";
 import { CATEGORY_LABEL } from "@/lib/lexicon";
-import { analyzeLocal, briefMarkdown, finalize, questionsText } from "@/lib/engine";
+import { analyzeLocal, applyReply, briefMarkdown, finalize, questionsText } from "@/lib/engine";
 import { SAMPLES } from "@/lib/samples";
 import { uid } from "@/lib/text";
 
@@ -183,7 +183,12 @@ function ItemCard({
         </button>
       </div>
       <input value={it.text} onChange={(e) => onChange({ text: e.target.value })} className="field-quiet mt-1" aria-label="Item text" />
-      {it.quote && (
+      {it.reply && (
+        <div className="mt-1 rounded-md border-l-[3px] border-sky-400/60 bg-sky-50/60 px-2.5 py-1.5 font-serif text-[13px] italic text-black/70">
+          “{it.reply.quote}” <span className="not-italic text-[11px] text-sky-700">client reply{it.prevLabel && it.prevLabel !== it.label ? ` · was ${LABEL_STYLE[it.prevLabel].name}` : ""}</span>
+        </div>
+      )}
+      {it.quote && !it.reply && (
         <button onClick={onShow} className="mt-1 block w-full rounded-md border-l-[3px] border-black/20 bg-black/[.03] px-2.5 py-1.5 text-left font-serif text-[13px] italic text-black/70 hover:bg-black/[.06]" title="Show in the original request">
           “{it.quote}” <span className="not-italic text-[11px] text-black/40">↖ show</span>
         </button>
@@ -212,6 +217,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
   const [focusId, setFocusId] = useState<string>("");
   const [editingRequest, setEditingRequest] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [replyText, setReplyText] = useState("");
 
   const say = useCallback((m: string) => {
     setToast(m);
@@ -404,6 +410,21 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
     }
   };
 
+  const applyClientReply = () => {
+    if (!a) return;
+    const t = replyText.trim();
+    if (t.length < 2) {
+      say("Paste the client's reply first");
+      return;
+    }
+    const { analysis, change } = applyReply(a, t);
+    setA(analysis);
+    setReplyText("");
+    setDirty(false);
+    const n = change.moved.length + change.replaced.length + change.added.length;
+    say(n ? `${change.moved.length} item${change.moved.length === 1 ? "" : "s"} resolved from the reply` : "Nothing in the reply matched an open item");
+  };
+
   // Print only swaps what's visible via @media print; snapshot first so nothing is lost even if the dialog misbehaves.
   const printBrief = () => {
     if (!a) return;
@@ -418,6 +439,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
       localStorage.removeItem(CURRENT_KEY);
     } catch {}
     setA(null);
+    setReplyText("");
     setRequest("");
     setKey("");
     setError("");
@@ -771,6 +793,63 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             )}
 
             {tab === "questions" && (
+              <div className="mt-4 rounded-2xl border border-sky-200 bg-sky-50/40 p-4 sm:p-5">
+                <h3 className="text-sm font-semibold">Client replied? Paste it here</h3>
+                <p className="mt-0.5 text-xs text-black/55">Each answer is checked against the reply&apos;s own words. Answered items turn Confirmed and their questions drop off.</p>
+                <textarea
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  rows={3}
+                  placeholder="e.g. Hosting on our GoDaddy domain, and 3 months support please"
+                  className="field mt-2 resize-y leading-relaxed"
+                  aria-label="Client reply"
+                />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn btn-primary" onClick={applyClientReply} disabled={!replyText.trim()}>
+                    Apply reply
+                  </button>
+                  {!!a.replies?.length && <span className="text-xs text-black/45">{a.replies.length} repl{a.replies.length === 1 ? "y" : "ies"} applied</span>}
+                </div>
+                {a.lastChange && (
+                  <div className="mt-3 rounded-xl border border-black/10 bg-white p-3">
+                    <h4 className="text-sm font-semibold">What changed</h4>
+                    {a.lastChange.moved.length + a.lastChange.replaced.length + a.lastChange.added.length + a.lastChange.stillUnclear.length === 0 ? (
+                      <p className="mt-1 text-xs text-black/55">Nothing in the last reply answered an open item. Try pasting the full message.</p>
+                    ) : (
+                      <ul className="mt-1.5 grid gap-1 text-[13px]">
+                        {a.lastChange.moved.map((m, i) => (
+                          <li key={"m" + i}>
+                            <span className={`chip mr-1 ${LABEL_STYLE[m.from].pill}`}>{LABEL_STYLE[m.from].name}</span>→<span className={`chip mx-1 ${LABEL_STYLE[m.to].pill}`}>{LABEL_STYLE[m.to].name}</span>
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                          </li>
+                        ))}
+                        {a.lastChange.replaced.map((m, i) => (
+                          <li key={"r" + i}>
+                            <span className="chip mr-1 bg-sky-100 text-sky-800">Changed</span>
+                            <b>{CATEGORY_LABEL[m.category]}</b>: <s className="text-black/45">{m.before}</s> → {m.after}
+                          </li>
+                        ))}
+                        {a.lastChange.added.map((m, i) => (
+                          <li key={"a" + i}>
+                            <span className="chip mr-1 bg-ok-100 text-ok-700">Added</span>
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                          </li>
+                        ))}
+                        {a.lastChange.stillUnclear.map((m, i) => (
+                          <li key={"u" + i}>
+                            <span className="chip mr-1 bg-warn-100 text-warn-700">Still unclear</span>
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                          </li>
+                        ))}
+                        {a.lastChange.answered > 0 && <li className="text-xs text-black/55">{a.lastChange.answered} question{a.lastChange.answered === 1 ? "" : "s"} answered and removed.</li>}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === "questions" && (
               <div className="mt-4 rounded-2xl border border-black/10 bg-white p-4 sm:p-5">
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   <p className="mr-auto text-sm text-black/55">Ordered by what blocks a quote first. Edit, reorder, then copy.</p>
@@ -842,6 +921,16 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             <li key={q.id}>[{PRI[q.priority].name}] {q.text}</li>
           ))}
         </ol>
+        {!!a.replies?.length && (
+          <>
+            <h2 className="mt-4 font-bold">Client replies applied</h2>
+            <ol className="list-decimal pl-6 text-sm">
+              {a.replies.map((r) => (
+                <li key={r.id} className="italic">“{r.text}”</li>
+              ))}
+            </ol>
+          </>
+        )}
         <p className="mt-6 text-xs">Generated with BriefReady. Confirmed items are backed by a quote from the original request.</p>
       </div>
       {toastEl}

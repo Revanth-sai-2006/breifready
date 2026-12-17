@@ -40,6 +40,31 @@ export interface ReviewItem {
   /** Question to put to the client about this item (for Unclear / Missing, or a follow-up on a Confirmed feature). */
   question?: string;
   questionPriority?: "must" | "should" | "nice";
+  /** Set when this item came from a client reply (Upgrade 1). The quote is verified against that reply's text. */
+  reply?: { id: string; quote: string };
+  /** Label the item replaced when a reply resolved it (e.g. "missing" -> confirmed). */
+  prevLabel?: Label;
+}
+
+export interface ClientReply {
+  id: string;
+  text: string;
+  at: string;
+}
+
+export interface ReplyChange {
+  replyId: string;
+  at: string;
+  /** Items that moved to Confirmed (or Unclear) because of the reply. */
+  moved: { category: Category; from: Label; to: Label; text: string; quote: string }[];
+  /** New facts the reply added in categories that were already confirmed. */
+  added: { category: Category; text: string; quote: string }[];
+  /** Single-value fields (budget, deadline, type) the reply changed: the old value is replaced. */
+  replaced: { category: Category; before: string; after: string; quote: string }[];
+  /** Hedged answers in the reply that still need a firm answer. */
+  stillUnclear: { category: Category; text: string; quote: string }[];
+  /** Questions removed because they were answered. */
+  answered: number;
 }
 
 export interface VagueFlag {
@@ -96,4 +121,8 @@ export interface Analysis {
     ms: number;
   };
   createdAt: string;
+  /** Client replies applied to this brief, oldest first. */
+  replies?: ClientReply[];
+  /** What the most recent reply changed. */
+  lastChange?: ReplyChange;
 }
