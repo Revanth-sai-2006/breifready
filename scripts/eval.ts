@@ -5,7 +5,7 @@
  * 3. Known vague words are flagged.
  * 4. The quote verifier rejects invented quotes.
  */
-import { analyzeLocal, applyReply, CHECKLIST, clarityScore, diffVersions, pushVersion } from "../lib/engine";
+import { analyzeLocal, applyReply, briefMarkdown, CHECKLIST, clarityScore, diffVersions, pushVersion, quoteVerdict } from "../lib/engine";
 import { locateQuote } from "../lib/text";
 import { SAMPLES } from "../lib/samples";
 
@@ -91,6 +91,39 @@ check(clarityScore(CHECKLIST.map((c) => ({ id: c, category: c, label: "confirmed
 check(clarityScore([{ id: "x", category: "budget", label: "confirmed", text: "b", source: "rules" }, { id: "y", category: "budget", label: "confirmed", text: "c", source: "rules" }]) === 8, "score counts items, not fields");
 
 check(analyzeLocal("Need a site, about 40k INR budget").items.some((i) => i.category === "budget" && i.label === "unclear"), "hedged budget not Unclear");
+
+// ---- Upgrade 3: hedges, logo credit, Safe to quote
+{
+  const r = "Hi! We need a website for our bakery in Pune. Around 5 pages: home, menu, about, gallery, contact. We'd like online cake orders with UPI payment. Budget is about 40k INR and we want it live before 15 January. We have a logo but no photos yet.";
+  const a = analyzeLocal(r);
+  check(a.items.some((i) => i.category === "scope" && i.label === "unclear" && /approximate/.test(i.text)), "'Around 5 pages' not Unclear");
+  check(a.items.some((i) => i.category === "budget" && i.label === "unclear"), "'about 40k' not Unclear");
+  check(a.items.some((i) => i.category === "design" && i.label === "confirmed" && /logo/i.test(i.text)), "'we have a logo' not credited in Design");
+  const v0 = quoteVerdict(a.items);
+  check(v0.verdict !== "safe" && v0.blockers.length >= 2, "hedged brief should not be Safe to quote");
+  const b = applyReply(a, "Exactly 5 pages. Budget is 40k INR fixed. Hosting on our GoDaddy domain, and 3 months support please").analysis;
+  check(b.items.filter((i) => i.category === "tech" && i.label === "confirmed").length === 1, "tech split into several items");
+  check(quoteVerdict(b.items).blockers.length === 0, "reply did not clear the quote blockers");
+  const md = briefMarkdown(b);
+  check(!/Budget: Budget:/.test(md) && !/To be confirmed _\(to be confirmed\)_/.test(md), "markdown doubles labels");
+  check(/Clarity \d+%/.test(md), "markdown missing clarity line");
+  // verdict thresholds
+  const all = CHECKLIST.map((c) => ({ id: c, category: c, label: "confirmed" as const, text: c, quote: c, source: "rules" as const }));
+  check(quoteVerdict(all).verdict === "safe", "100% brief not Safe");
+  check(quoteVerdict(all.filter((i) => i.category !== "budget")).verdict === "caveats", "missing budget must block Safe");
+  check(quoteVerdict([]).verdict === "not", "empty brief must be Not safe");
+  console.log(`ok  Safe to quote       before ${v0.score}% (${v0.verdict}) → after ${quoteVerdict(b.items).score}% (${quoteVerdict(b.items).verdict})`);
+}
+// ---- robustness: odd inputs never throw
+for (const t of ["", "   \n  ", "🙂🎂🍰", "हमें एक वेबसाइट चाहिए, बजट 20000 रुपये", "asdf qwer zxcv", "word ".repeat(2000)]) {
+  try {
+    const x = analyzeLocal(t);
+    briefMarkdown(x);
+    quoteVerdict(x.items);
+  } catch (e) {
+    check(false, `threw on ${JSON.stringify(t.slice(0, 20))}: ${(e as Error).message}`);
+  }
+}
 
 if (fail) {
   console.error(`\n${fail} check(s) failed`);

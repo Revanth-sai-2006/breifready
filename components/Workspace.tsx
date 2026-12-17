@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis, Category, ClientQuestion, Deliverable, Label, Priority, ReviewItem } from "@/lib/types";
 import { CATEGORY_LABEL } from "@/lib/lexicon";
-import { analyzeLocal, applyReply, briefMarkdown, diffVersions, finalize, pushVersion, questionsText } from "@/lib/engine";
+import { analyzeLocal, applyReply, briefMarkdown, diffVersions, finalize, pushVersion, questionsText, quoteVerdict, VERDICT_LABEL } from "@/lib/engine";
 import { SAMPLES } from "@/lib/samples";
 import { uid } from "@/lib/text";
 
@@ -91,6 +91,13 @@ function HighlightedRequest({ a, onPick }: { a: Analysis; onPick: (start: number
     for (const f of a.flags) {
       if (a.items.some((i) => i.span && i.span.start === f.span.start && i.span.end === f.span.end && i.label === "unclear"))
         paint(f.span.start, f.span.end, 3, `Vague: "${f.term}". ${f.why}`);
+    }
+    // keep real spaces outside highlights so copied / screen-read text keeps its word breaks
+    for (let k = 0; k < t.length; k++) {
+      if (cls[k] && /\s/.test(t[k]) && (k === 0 || cls[k - 1] !== cls[k] || k === t.length - 1 || cls[k + 1] !== cls[k])) {
+        cls[k] = 0;
+        tip[k] = "";
+      }
     }
     const out: { s: number; e: number; c: number; tip: string }[] = [];
     let i = 0;
@@ -392,6 +399,7 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
   };
 
   const md = a ? briefMarkdown(a) : "";
+  const verdict = useMemo(() => (a ? quoteVerdict(a.items) : null), [a]);
   const counts = useMemo(() => {
     const c = { confirmed: 0, unclear: 0, missing: 0 };
     a?.items.forEach((i) => c[i.label]++);
@@ -710,6 +718,20 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
                 </button>
               ))}
             </div>
+            {verdict && (
+              <div className={`mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 ${verdict.verdict === "safe" ? "border-ok-500/40 bg-ok-50" : verdict.verdict === "caveats" ? "border-warn-500/40 bg-warn-50" : "border-miss-500/40 bg-miss-50"}`}>
+                <span className={`chip text-[12px] ${verdict.verdict === "safe" ? "bg-ok-100 text-ok-700" : verdict.verdict === "caveats" ? "bg-warn-100 text-warn-700" : "bg-miss-100 text-miss-700"}`}>
+                  {verdict.verdict === "safe" ? "✓ " : ""}Safe to quote? {VERDICT_LABEL[verdict.verdict]}
+                </span>
+                <span className="text-sm font-semibold">Clarity {verdict.score}%</span>
+                <span className="h-1.5 w-28 overflow-hidden rounded-full bg-black/10" aria-hidden>
+                  <span className={`block h-full ${verdict.verdict === "safe" ? "bg-ok-500" : verdict.verdict === "caveats" ? "bg-warn-500" : "bg-miss-500"}`} style={{ width: `${verdict.score}%` }} />
+                </span>
+                <span className="text-xs text-black/55">
+                  {verdict.blockers.length ? `Confirm first: ${verdict.blockers.join(", ")}` : verdict.verdict === "safe" ? "Scope, budget and deadline are confirmed in the client's words." : "Key fields are confirmed; more answers will raise the score."}
+                </span>
+              </div>
+            )}
             <p className="mt-2 px-1 text-[11px] leading-relaxed text-black/45">
               {a.flags.length} vague term{a.flags.length === 1 ? "" : "s"} flagged · analysed in {a.engine.ms} ms by the rules engine
               {a.engine.ai === "used" && <> + AI ({a.engine.aiModel}): {a.engine.aiAdded} added, {a.engine.aiDowngraded} downgraded for missing quotes</>}
@@ -981,7 +1003,21 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
 
       {/* print view */}
       <div className="print-only p-8 font-serif">
-        <h1 className="text-2xl font-bold">{a.title}</h1>
+        <div className="flex items-start justify-between border-b border-black/30 pb-2">
+          <div>
+            <h1 className="text-2xl font-bold">{a.title}</h1>
+            <p className="text-xs">
+              Project brief · {new Date().toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" })}
+              {a.versions?.length ? ` · version ${a.versions[a.versions.length - 1].n}` : ""}
+            </p>
+          </div>
+          {verdict && (
+            <div className="text-right text-sm">
+              <b>{VERDICT_LABEL[verdict.verdict]}</b>
+              <div>Clarity {verdict.score}%</div>
+            </div>
+          )}
+        </div>
         <h2 className="mt-4 font-bold">Original request</h2>
         <blockquote className="whitespace-pre-wrap border-l-4 border-black/30 pl-3 italic">{a.request}</blockquote>
         <h2 className="mt-4 font-bold">Draft brief</h2>
@@ -1007,6 +1043,16 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             <li key={q.id}>[{PRI[q.priority].name}] {q.text}</li>
           ))}
         </ol>
+        {a.brief.some((b) => b.tbc) && (
+          <>
+            <h2 className="mt-4 font-bold">Still to be confirmed</h2>
+            <ul className="list-disc pl-6 text-sm">
+              {a.brief.filter((b) => b.tbc).map((b) => (
+                <li key={b.key}>{b.label}</li>
+              ))}
+            </ul>
+          </>
+        )}
         {!!a.replies?.length && (
           <>
             <h2 className="mt-4 font-bold">Client replies applied</h2>
@@ -1017,6 +1063,10 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
             </ol>
           </>
         )}
+        <div className="mt-10 grid grid-cols-2 gap-10 text-sm">
+          <div className="border-t border-black/50 pt-1">Client sign-off and date</div>
+          <div className="border-t border-black/50 pt-1">Developer sign-off and date</div>
+        </div>
         <p className="mt-6 text-xs">Generated with BriefReady. Confirmed items are backed by a quote from the original request.</p>
       </div>
       {toastEl}

@@ -139,13 +139,23 @@ function normPage(p: string): string {
   return s;
 }
 
+/** "around", "about", "approx", "like", "roughly", "maybe", "~" right before a number. */
+const HEDGE_BEFORE = /\b(around|about|approx(?:imately|\.)?|roughly|maybe|like|somewhere around|nearly)\s*$|~\s*$/i;
+
 function detectScope(t: string, hits: Hit[]) {
   each(new RegExp(`\\b(${NUMWORD}|single|1-|one-)[- ]?(page|screen|section|pager)s?\\b`, "gi"), t, (m) => {
     const n = m[1].toLowerCase();
     if (/^(a|an|a few|a couple of)$/.test(n)) return; // handled as vague / ignored
     const count = n === "single" || n === "1-" || n === "one-" ? "1" : n;
     const unit = m[2].toLowerCase() === "pager" ? "page" : m[2].toLowerCase();
-    hits.push({ category: "scope", label: "confirmed", value: `${count} ${unit}${count === "1" || count === "one" ? "" : "s"}`, span: { start: m.index, end: m.index + m[0].length }, key: "scope-count" });
+    const value = `${count} ${unit}${count === "1" || count === "one" ? "" : "s"}`;
+    const hedge = t.slice(Math.max(0, m.index - 16), m.index).match(HEDGE_BEFORE);
+    if (hedge) {
+      const start = m.index - hedge[0].length;
+      hits.push({ category: "scope", label: "unclear", value: `Page count is approximate ("${hedge[0].trim()} ${value}")`, span: { start, end: m.index + m[0].length }, note: "An approximate page count can grow after you quote.", question: `You said ${hedge[0].trim().toLowerCase()} ${value}. What is the exact number of ${unit}s, and is the list final?`, key: "scope-count" });
+      return;
+    }
+    hits.push({ category: "scope", label: "confirmed", value, span: { start: m.index, end: m.index + m[0].length }, key: "scope-count" });
   });
   const pages = new Map<string, Span>();
   each(new RegExp(`\\b(${PAGE_WORDS})\\s+(?:page|section|screen|tab)s?\\b`, "gi"), t, (m) => {
@@ -273,6 +283,9 @@ function detectDesign(t: string, hits: Hit[]) {
   each(new RegExp(`\\b(${COLOURS}(?:(?:\\s*,\\s*|\\s+(?:and|&|with|or)\\s+)${COLOURS})*)\\s+(colou?rs?|colou?r scheme|theme|palette|tones?|background|look)\\b`, "gi"), t, (m) => {
     hits.push({ category: "design", label: "confirmed", value: `Colours: ${m[1].toLowerCase()}`, span: { start: m.index, end: m.index + m[0].length }, key: "colours" });
   });
+  each(/\b(?:we|i)(?:'ve| have| already have| do have)\s+(?:a |an |our |the )?(?:logo|brand(?:ing)?)\b/gi, t, (m) => {
+    hits.push({ category: "design", label: "confirmed", value: "Logo exists (client has one)", span: { start: m.index, end: m.index + m[0].length }, question: "You have a logo. Do you also have brand colours or 2–3 reference sites you like?", key: "asset-logo" });
+  });
   each(/\b(brand (?:guidelines|colou?rs|kit|book)|(?:our|my|existing|current) logo|figma(?: file| design)?|mock-?ups?|wireframes?|design files?|xd file|canva design)\b/gi, t, (m) => {
     hits.push({ category: "design", label: "confirmed", value: `Design asset: ${m[0].toLowerCase()}`, span: { start: m.index, end: m.index + m[0].length }, key: "asset-" + m[0].toLowerCase() });
   });
@@ -367,11 +380,27 @@ function detectBudget(t: string, cls: Clause[], hits: Hit[]) {
   }
 }
 
+const TECH_NAMES: Record<string, string> = { godaddy: "GoDaddy", wordpress: "WordPress", mongodb: "MongoDB", mysql: "MySQL", php: "PHP", aws: "AWS", ssl: "SSL", "nextjs": "Next.js", "next.js": "Next.js", "node.js": "Node.js", nodejs: "Node.js", postgresql: "PostgreSQL", postgres: "Postgres", ios: "iOS" };
+
 function detectTech(t: string, hits: Hit[]) {
+  // one item per clause: "Hosting on our GoDaddy domain" is one decision, not three
+  const cls = clauses(t);
+  const byClause = new Map<number, { span: Span; names: string[] }>();
   each(/\b(domain(?: name)?|hosting|hosted on|server|wordpress|shopify|wix|squarespace|webflow|react|next\.?js|node(?:\.?js)?|angular|vue|django|flask|laravel|php|firebase|supabase|mongodb|mysql|postgres(?:ql)?|aws|vercel|netlify|godaddy|hostinger|flutter|react native|kotlin|swift|java|python|ssl|google workspace|business email)\b/gi, t, (m) => {
-    const v = m[1].toLowerCase();
-    hits.push({ category: "tech", label: "confirmed", value: cap(v), span: { start: m.index, end: m.index + m[0].length }, key: "tech-" + v });
+    const raw = m[1].toLowerCase();
+    const name = TECH_NAMES[raw] ?? (raw === "hosted on" ? "hosting" : raw);
+    const c = cls.find((x) => m.index >= x.start && m.index < x.end);
+    const key = c ? c.start : m.index;
+    const g = byClause.get(key);
+    const end = m.index + m[0].length;
+    if (g) {
+      g.span.end = Math.max(g.span.end, end);
+      if (!g.names.some((n) => n.toLowerCase() === name.toLowerCase())) g.names.push(name);
+    } else byClause.set(key, { span: { start: m.index, end }, names: [name] });
   });
+  for (const [k, g] of byClause) {
+    hits.push({ category: "tech", label: "confirmed", value: cap(g.names.join(", ")), span: g.span, key: "tech-" + k });
+  }
 }
 
 function detectAcceptance(t: string, cls: Clause[], hits: Hit[]) {
@@ -596,6 +625,8 @@ export function makeTitle(items: ReviewItem[]): string {
   if (type && biz) return `${type} for a ${biz}`;
   if (type) return `${type} project brief`;
   if (biz) return `Project for a ${biz}`;
+  const loose = items.find((i) => i.category === "type")?.text;
+  if (loose && loose.length < 40) return `${loose.replace(/^"([^"]+)" is vague$/, "$1")} project brief`;
   return "Project brief";
 }
 
@@ -650,14 +681,18 @@ export function briefMarkdown(a: Pick<Analysis, "title" | "request" | "brief" | 
   L.push("## Draft brief", "");
   for (const f of a.brief) L.push(`- **${f.label}:** ${f.value}`);
   L.push("", "## Deliverables checklist", "");
-  for (const d of a.deliverables) L.push(`- [${d.done ? "x" : " "}] ${d.text}${d.status === "tbc" ? " _(to be confirmed)_" : ""}`);
+  for (const d of a.deliverables) L.push(`- [${d.done ? "x" : " "}] ${d.text}${d.status === "tbc" && !/to be confirmed/i.test(d.text) ? " _(to be confirmed)_" : ""}`);
   const conf = a.items.filter((i) => i.label === "confirmed");
   const unc = a.items.filter((i) => i.label === "unclear");
   const mis = a.items.filter((i) => i.label === "missing");
   L.push("", "## Review", "", `### Confirmed (${conf.length})`, "");
-  for (const i of conf) L.push(`- ${CATEGORY_LABEL[i.category]}: ${i.text}${i.quote ? `, source: "${i.quote}"` : ""}`);
+  const bare = (i: ReviewItem) => i.text.replace(/^(Budget|Colours|Reference|Design asset):\s*/i, (m0) => (CATEGORY_LABEL[i.category].toLowerCase().startsWith(m0.slice(0, 4).toLowerCase()) ? "" : m0));
+  const src = (i: ReviewItem) => (i.reply ? `, client reply: "${i.reply.quote}"` : i.quote ? `, source: "${i.quote}"` : "");
+  const v = quoteVerdict(a.items);
+  L.splice(2, 0, `**Clarity ${v.score}% · ${VERDICT_LABEL[v.verdict]}**${v.blockers.length ? ` (blocking: ${v.blockers.join(", ")})` : ""}`, "");
+  for (const i of conf) L.push(`- ${CATEGORY_LABEL[i.category]}: ${bare(i)}${src(i)}`);
   L.push("", `### Unclear (${unc.length})`, "");
-  for (const i of unc) L.push(`- ${CATEGORY_LABEL[i.category]}: ${i.text}${i.quote ? `, source: "${i.quote}"` : ""}${i.note ? `. ${i.note}` : ""}`);
+  for (const i of unc) L.push(`- ${CATEGORY_LABEL[i.category]}: ${bare(i)}${src(i)}${i.note ? `. ${i.note}` : ""}`);
   L.push("", `### Missing (${mis.length})`, "");
   for (const i of mis) L.push(`- ${i.text}`);
   L.push("", "## Questions for the client", "");
@@ -818,4 +853,24 @@ export function diffVersions(a: BriefVersion, b: BriefVersion): VersionDiff {
   const grew = pagesDelta + featDelta;
   const head = !scopeChanged ? "No scope change" : grew > 0 ? "Scope grew" : grew < 0 ? "Scope shrank" : "Scope changed";
   return { from: a.n, to: b.n, changes, scopeChanged, summary: parts.length ? `${head}: ${parts.join(", ")}` : head, scoreDelta: b.score - a.score };
+}
+
+
+// ------------------------------------------------------------------ Upgrade 3: Safe to quote?
+
+export type Verdict = "safe" | "caveats" | "not";
+export const VERDICT_LABEL: Record<Verdict, string> = { safe: "Safe to quote", caveats: "Quote with caveats", not: "Not safe to quote" };
+const QUOTE_KEYS: Category[] = ["scope", "budget", "deadline"];
+
+/**
+ * Score = Confirmed checklist fields / 13. "Safe to quote" needs >= 85% AND scope, budget and deadline
+ * Confirmed with nothing in them still Unclear. 60-84% (or a key field open) = caveats; below 60 = not safe.
+ */
+export function quoteVerdict(items: ReviewItem[]): { score: number; verdict: Verdict; blockers: string[] } {
+  const score = clarityScore(items);
+  const blockers = QUOTE_KEYS.filter(
+    (c) => !items.some((i) => i.category === c && i.label === "confirmed") || items.some((i) => i.category === c && i.label === "unclear")
+  ).map((c) => CATEGORY_LABEL[c]);
+  const verdict: Verdict = score >= 85 && blockers.length === 0 ? "safe" : score >= 60 ? "caveats" : "not";
+  return { score, verdict, blockers };
 }
