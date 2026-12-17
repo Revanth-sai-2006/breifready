@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Analysis, Category, ClientQuestion, Deliverable, Label, Priority, ReviewItem } from "@/lib/types";
 import { CATEGORY_LABEL } from "@/lib/lexicon";
-import { analyzeLocal, applyReply, briefMarkdown, diffVersions, finalize, pushVersion, questionsText, quoteVerdict, VERDICT_LABEL } from "@/lib/engine";
+import { analyzeLocal, applyReply, itemText, briefMarkdown, diffVersions, finalize, pushVersion, questionsText, quoteVerdict, VERDICT_LABEL } from "@/lib/engine";
 import { SAMPLES } from "@/lib/samples";
 import { uid } from "@/lib/text";
 
@@ -928,25 +928,25 @@ export default function Workspace({ sharedId }: { sharedId?: string }) {
                         {a.lastChange.moved.map((m, i) => (
                           <li key={"m" + i}>
                             <span className={`chip mr-1 ${LABEL_STYLE[m.from].pill}`}>{LABEL_STYLE[m.from].name}</span>→<span className={`chip mx-1 ${LABEL_STYLE[m.to].pill}`}>{LABEL_STYLE[m.to].name}</span>
-                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {itemText(m.category, m.text)}
                           </li>
                         ))}
                         {a.lastChange.replaced.map((m, i) => (
                           <li key={"r" + i}>
                             <span className="chip mr-1 bg-sky-100 text-sky-800">Changed</span>
-                            <b>{CATEGORY_LABEL[m.category]}</b>: <s className="text-black/45">{m.before}</s> → {m.after}
+                            <b>{CATEGORY_LABEL[m.category]}</b>: <s className="text-black/45">{itemText(m.category, m.before)}</s> → {itemText(m.category, m.after)}
                           </li>
                         ))}
                         {a.lastChange.added.map((m, i) => (
                           <li key={"a" + i}>
                             <span className="chip mr-1 bg-ok-100 text-ok-700">Added</span>
-                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {itemText(m.category, m.text)}
                           </li>
                         ))}
                         {a.lastChange.stillUnclear.map((m, i) => (
                           <li key={"u" + i}>
                             <span className="chip mr-1 bg-warn-100 text-warn-700">Still unclear</span>
-                            <b>{CATEGORY_LABEL[m.category]}</b>: {m.text}
+                            <b>{CATEGORY_LABEL[m.category]}</b>: {itemText(m.category, m.text)}
                           </li>
                         ))}
                         {a.lastChange.answered > 0 && <li className="text-xs text-black/55">{a.lastChange.answered} question{a.lastChange.answered === 1 ? "" : "s"} answered and removed.</li>}

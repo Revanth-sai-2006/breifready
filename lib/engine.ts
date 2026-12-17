@@ -181,6 +181,7 @@ interface FeatureRule {
   name: string | ((m: RegExpExecArray) => string);
   followUp?: string;
   skipIf?: RegExp; // if the whole request matches this, no follow-up needed
+  altIf?: { rx: RegExp; q: string }; // a narrower follow-up when the request already answers part of it
 }
 
 const FEATURES: FeatureRule[] = [
@@ -188,7 +189,7 @@ const FEATURES: FeatureRule[] = [
   { rx: /\b(?:contact|enquiry|inquiry|feedback|query|quote request|lead) forms?\b/gi, name: "Contact / enquiry form", followUp: "Where should form submissions go: your email, WhatsApp, or a dashboard?" },
   { rx: /\b(?:registration|application|sign[- ]?up|order|booking|admission) forms?\b/gi, name: (m) => cap(m[0].toLowerCase()) },
   { rx: /\b(?:online )?(?:booking|bookings|appointments?|reservations?|book (?:a |an )?(?:table|slot|appointment|session|room|ride|class|ticket|demo|consultation)s?|schedul(?:e|ing) (?:appointments?|sessions?|calls?|demos?)|slot booking)\b/gi, name: "Online booking / appointments", followUp: "How should bookings work: fixed time slots, do you confirm each one, and are there cancellation rules?" },
-  { rx: /\b(?:online payments?|payment gateway|payments?|pay online|razorpay|stripe|paypal|upi|paytm|phonepe|gpay|google pay|cash on delivery|cod|card payments?)\b/gi, name: "Online payments", followUp: "Which payment methods do you need (UPI, cards, cash on delivery), and do you already have a Razorpay/Stripe account?", skipIf: /\b(razorpay|stripe|paypal|cashfree|instamojo)\b/i },
+  { rx: /\b(?:online payments?|payment gateway|payments?|pay online|razorpay|stripe|paypal|upi|paytm|phonepe|gpay|google pay|cash on delivery|cod|card payments?)\b/gi, name: "Online payments", followUp: "Which payment methods do you need (UPI, cards, cash on delivery), and do you already have a Razorpay/Stripe account?", skipIf: /\b(razorpay|stripe|paypal|cashfree|instamojo)\b/i, altIf: { rx: /\b(upi|cards?|cash on delivery|cod|gpay|google pay|phonepe|paytm)\b/i, q: "Do you already have a payment gateway account (Razorpay, Cashfree, Stripe), or should I set one up for you?" } },
   { rx: /\bregister(?:ing)? for (?:the )?(?:events?|workshops?|courses?|classes|competitions?|sessions?|hackathons?|matches|tournaments?|trips?)\b|\bevent registrations?\b|\bonline registrations?\b/gi, name: "Online registration", followUp: "What details should people fill in when registering, and is there a registration fee?" },
   { rx: /\b(?:log ?in|sign ?in|sign ?up|user accounts?|accounts? for (?:users|customers|students|members)|authentication|otp (?:login|verification)|user registration|register)\b/gi, name: "User login / accounts", followUp: "Who needs to log in (customers, admins, both), and how: email and password, OTP, or Google?" },
   { rx: /\b(?:add to )?cart\b|\bcheck ?out\b/gi, name: "Shopping cart & checkout" },
@@ -237,7 +238,7 @@ function detectFeatures(t: string, hits: Hit[]) {
       taken.push(span);
       if (byName.has(name)) return;
       const h: Hit = { category: "features", label: "confirmed", value: name, span, key: "feat-" + name.toLowerCase() };
-      if (f.followUp && !(f.skipIf && f.skipIf.test(t))) h.question = f.followUp;
+      if (f.followUp && !(f.skipIf && f.skipIf.test(t))) h.question = f.altIf && f.altIf.rx.test(t) ? f.altIf.q : f.followUp;
       byName.set(name, h);
       hits.push(h);
     });
@@ -599,12 +600,26 @@ export function buildDeliverables(items: ReviewItem[]): Deliverable[] {
 
 const BRIEF_ORDER: Category[] = ["type", "goal", "audience", "scope", "features", "content", "design", "platforms", "deadline", "budget", "tech", "acceptance", "maintenance"];
 
+/** Item text without a leading label that repeats its category ("Budget: 40k INR" under Budget → "40k INR"). */
+export function itemText(category: Category, text: string): string {
+  const lab = CATEGORY_LABEL[category].toLowerCase();
+  return text.replace(/^([A-Za-z ]+):\s+/, (m0, w: string) => (lab.startsWith(w.toLowerCase().trim()) ? "" : m0));
+}
+
 export function buildBrief(items: ReviewItem[]): BriefField[] {
   return BRIEF_ORDER.map((c) => {
     const conf = items.filter((i) => i.category === c && i.label === "confirmed");
     const unclear = items.filter((i) => i.category === c && i.label === "unclear");
     if (conf.length) {
-      let value = conf.map((i) => i.text.replace(/^Budget: /, "")).join("; ");
+      let parts = conf.map((i) => itemText(c, i.text));
+      if (c === "scope") {
+        // "5 pages: Home, Menu, About" instead of "Home page; Menu page; ...; 5 pages"
+        const named = parts.filter((p) => / page$/.test(p)).map((p) => p.replace(/ page$/, ""));
+        const count = parts.find((p) => /^\S+ (pages|screens|sections)$/.test(p));
+        const rest = parts.filter((p) => !/ page$/.test(p) && p !== count);
+        if (named.length) parts = [`${count ?? named.length + " pages"}: ${named.join(", ")}`, ...rest];
+      }
+      let value = parts.join("; ");
       if (unclear.length) value += `  (also unclear: ${unclear.map((u) => (u.text.match(/^"([^"]+)"/)?.[0] ?? u.text)).join(", ")})`;
       return { key: c, label: CATEGORY_LABEL[c], value, tbc: false };
     }
@@ -686,7 +701,7 @@ export function briefMarkdown(a: Pick<Analysis, "title" | "request" | "brief" | 
   const unc = a.items.filter((i) => i.label === "unclear");
   const mis = a.items.filter((i) => i.label === "missing");
   L.push("", "## Review", "", `### Confirmed (${conf.length})`, "");
-  const bare = (i: ReviewItem) => i.text.replace(/^(Budget|Colours|Reference|Design asset):\s*/i, (m0) => (CATEGORY_LABEL[i.category].toLowerCase().startsWith(m0.slice(0, 4).toLowerCase()) ? "" : m0));
+  const bare = (i: ReviewItem) => itemText(i.category, i.text);
   const src = (i: ReviewItem) => (i.reply ? `, client reply: "${i.reply.quote}"` : i.quote ? `, source: "${i.quote}"` : "");
   const v = quoteVerdict(a.items);
   L.splice(2, 0, `**Clarity ${v.score}% · ${VERDICT_LABEL[v.verdict]}**${v.blockers.length ? ` (blocking: ${v.blockers.join(", ")})` : ""}`, "");

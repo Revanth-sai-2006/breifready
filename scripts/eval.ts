@@ -5,7 +5,7 @@
  * 3. Known vague words are flagged.
  * 4. The quote verifier rejects invented quotes.
  */
-import { analyzeLocal, applyReply, briefMarkdown, CHECKLIST, clarityScore, diffVersions, pushVersion, quoteVerdict } from "../lib/engine";
+import { analyzeLocal, applyReply, briefMarkdown, itemText, CHECKLIST, clarityScore, diffVersions, pushVersion, quoteVerdict } from "../lib/engine";
 import { locateQuote } from "../lib/text";
 import { SAMPLES } from "../lib/samples";
 
@@ -107,6 +107,8 @@ check(analyzeLocal("Need a site, about 40k INR budget").items.some((i) => i.cate
   const md = briefMarkdown(b);
   check(!/Budget: Budget:/.test(md) && !/To be confirmed _\(to be confirmed\)_/.test(md), "markdown doubles labels");
   check(/Clarity \d+%/.test(md), "markdown missing clarity line");
+  check(!b.questions.some((q) => /Which payment methods/.test(q.text)), "asks for payment methods after the client said UPI");
+  check(/^5 pages: Home, Menu, About, Gallery, Contact$/.test(b.brief.find((f) => f.key === "scope")!.value), "scope line not merged: " + b.brief.find((f) => f.key === "scope")!.value);
   // verdict thresholds
   const all = CHECKLIST.map((c) => ({ id: c, category: c, label: "confirmed" as const, text: c, quote: c, source: "rules" as const }));
   check(quoteVerdict(all).verdict === "safe", "100% brief not Safe");
@@ -114,6 +116,7 @@ check(analyzeLocal("Need a site, about 40k INR budget").items.some((i) => i.cate
   check(quoteVerdict([]).verdict === "not", "empty brief must be Not safe");
   console.log(`ok  Safe to quote       before ${v0.score}% (${v0.verdict}) → after ${quoteVerdict(b.items).score}% (${quoteVerdict(b.items).verdict})`);
 }
+check(itemText("budget", "Budget: 40k INR") === "40k INR" && itemText("design", "Colours: red") === "Colours: red", "itemText strips only a repeated label");
 // ---- robustness: odd inputs never throw
 for (const t of ["", "   \n  ", "🙂🎂🍰", "हमें एक वेबसाइट चाहिए, बजट 20000 रुपये", "asdf qwer zxcv", "word ".repeat(2000)]) {
   try {
